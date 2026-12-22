@@ -1770,6 +1770,25 @@ def profitability_to_xlsx_bytes(routes_df, points_df, route_threshold_pct, point
     write_sheet(ws2, intro, point_headers, point_rows,
                 {7: "0.0", 8: "#,##0", 9: "#,##0", 10: "0.0%"}, 10)
 
+    ws3 = wb.create_sheet("Stawki")
+    ws3.append(["Stawki za transport przyjęte w raporcie (PLN/km, bez kosztów stałych)"])
+    ws3.append([])
+    ws3.append(["Pojemność (wózki)", "Stawka PLN/km"])
+    for col in (1, 2):
+        cell = ws3.cell(row=3, column=col)
+        cell.fill = header_fill
+        cell.font = bold
+    rate_rows = sorted(
+        (safe_int(r["Pojemność (wózki)"]), safe_float(r["Stawka PLN/km"]))
+        for _, r in rates_df.iterrows()
+        if pd.notna(r["Pojemność (wózki)"]) and pd.notna(r["Stawka PLN/km"])
+    )
+    for size, rate in rate_rows:
+        ws3.append([size, rate])
+        ws3.cell(row=ws3.max_row, column=2).number_format = "0.00"
+    ws3.column_dimensions["A"].width = 22
+    ws3.column_dimensions["B"].width = 16
+
     output = BytesIO()
     wb.save(output)
     return output.getvalue()
@@ -1829,6 +1848,32 @@ def profitability_to_docx_bytes(routes_df, points_df, route_threshold_pct, point
     doc.add_heading("Planowanie tras Plantpol – rentowność transportu", level=1)
     for line in _profit_intro(route_threshold_pct, point_threshold_pct, rates_df):
         doc.add_paragraph(line)
+
+    doc.add_heading("Przyjęte stawki za transport", level=2)
+    rate_rows = sorted(
+        (safe_int(r["Pojemność (wózki)"]), safe_float(r["Stawka PLN/km"]))
+        for _, r in rates_df.iterrows()
+        if pd.notna(r["Pojemność (wózki)"]) and pd.notna(r["Stawka PLN/km"])
+    )
+    rates_table = doc.add_table(rows=1, cols=2)
+    rates_table.style = "Table Grid"
+    for i, header in enumerate(["Pojemność (wózki)", "Stawka PLN/km"]):
+        cell = rates_table.rows[0].cells[i]
+        cell.text = header
+        shade(cell, "D9D9D9")
+        for run in cell.paragraphs[0].runs:
+            run.bold = True
+    for size, rate in rate_rows:
+        cells = rates_table.add_row().cells
+        cells[0].text = str(size)
+        cells[1].text = f"{rate:.2f}"
+        cells[1].paragraphs[0].alignment = 2
+    for row in rates_table.rows:
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(8)
+    doc.add_paragraph("")
 
     doc.add_heading("Podsumowanie tras", level=2)
     add_table(
