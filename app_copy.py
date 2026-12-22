@@ -1,5 +1,6 @@
 import os
 import re
+import unicodedata
 import math
 import time
 from typing import List
@@ -521,6 +522,13 @@ def _norm_colname(c: str) -> str:
 
 def normalize_postcode(code: str) -> str:
     s = str(code).strip().replace(" ", "")
+    if re.fullmatch(r"\d+\.0+", s):  # np. "1234.0" po odczycie liczby z Excela
+        s = s.split(".")[0]
+    # Excel obcina zera z przodu: 3-4 cyfry (lub 1 cyfra przed myślnikiem) uzupełniamy do 5 cyfr
+    if s.isdigit() and len(s) in (3, 4):
+        s = s.zfill(5)
+    elif re.fullmatch(r"\d-\d{3}", s):
+        s = "0" + s
     if len(s) == 5 and s.isdigit():
         return f"{s[:2]}-{s[2:]}"
     return s
@@ -529,14 +537,44 @@ def normalize_postcode(code: str) -> str:
 def is_valid_postcode(code: str) -> bool:
     return re.fullmatch(r"\d{2}-\d{3}", code) is not None
 
+
+# Nagłówki pliku punktów: wersje z polskimi znakami i bez nich (oraz ze spacją zamiast "_")
+_POINTS_HEADER_ALIASES = {
+    "kod": "Kod",
+    "miejscowosc": "Miejscowosc",
+    "skrotkontrahenta": "Skrot_kontrahenta",
+    "iloscwozkow": "Ilość wózków",
+    "wartosc": "Wartość",
+    "wartoscnetto": "Wartość",
+}
+
+
+def _header_key(name) -> str:
+    text = str(name).strip().lower().replace("ł", "l")
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]", "", text)
+
+
+def canonicalize_points_columns(df: pd.DataFrame) -> pd.DataFrame:
+    rename, used = {}, set()
+    for column in df.columns:
+        canonical = _POINTS_HEADER_ALIASES.get(_header_key(column))
+        if canonical and canonical not in used:
+            rename[column] = canonical
+            used.add(canonical)
+    return df.rename(columns=rename)
+
+
 def load_points(file) -> pd.DataFrame:
     name = (file.name or "").lower()
+    # wszystko jako tekst, żeby nie tracić zer z przodu w kodach pocztowych
     if name.endswith(".xlsx"):
-        df = pd.read_excel(file, dtype={"Kod": "string"})
+        df = pd.read_excel(file, dtype=str)
     else:
-        df = pd.read_csv(file, sep=";", encoding="utf-8", dtype={"Kod": "string"})
+        df = pd.read_csv(file, sep=";", encoding="utf-8", dtype=str)
     df.columns = [_norm_colname(c) for c in df.columns]
-    return df
+    return canonicalize_points_columns(df)
 
 
 def load_vehicles(file) -> pd.DataFrame:
@@ -555,7 +593,14 @@ def load_vehicles(file) -> pd.DataFrame:
         df = pd.read_csv(StringIO(raw), sep=sep)
 
     df.columns = [_norm_colname(c) for c in df.columns]
-    return df
+    aliases = {"samochod": "samochód", "iloscwozkow": "ilość wózków"}
+    rename, used = {}, set()
+    for column in df.columns:
+        canonical = aliases.get(_header_key(column))
+        if canonical and canonical not in used:
+            rename[column] = canonical
+            used.add(canonical)
+    return df.rename(columns=rename)
 
 
 def safe_int(x, default=0) -> int:
